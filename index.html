@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Face & Iris Recognition</title>
+
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Inter', sans-serif;
+      color: white;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+
+    .container {
+      text-align: center;
+      background: #1e293b;
+      padding: 30px;
+      border-radius: 16px;
+      width: 400px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+
+    video {
+      width: 100%;
+      border-radius: 12px;
+      margin-bottom: 20px;
+    }
+
+    .status {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .info {
+      font-size: 14px;
+      color: #94a3b8;
+    }
+
+    .orange { color: #f59e0b; }
+    .green { color: #22c55e; }
+    .red { color: #ef4444; }
+    .blue { color: #3b82f6; }
+    .gray { color: #94a3b8; }
+
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <video id="video" autoplay></video>
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <div id="status" class="status">
+    <i class="fa-solid fa-spinner fa-spin"></i>
+    Initializing...
+  </div>
+
+  <div id="info" class="info"></div>
+  <div id="steps" class="info" style="margin-top:10px;"></div>
+</div>
+
+<script>
+const video = document.getElementById("video");
+const statusEl = document.getElementById("status");
+const infoEl = document.getElementById("info");
+
+const ws = new WebSocket("ws://localhost:5000/ws");
+
+let isLocked = false;
+let lockUIUntil = 0;
+
+navigator.mediaDevices.getUserMedia({ video: true })
+  .then(stream => {
+    video.srcObject = stream;
+  });
+
+function setStatus(icon, text, colorClass) {
+  statusEl.className = "status " + colorClass;
+  statusEl.innerHTML = `<i class="${icon}"></i> ${text}`;
+}
+
+ws.onmessage = (event) => {
+  const now = Date.now();
+  if (now < lockUIUntil) return;
+
+  const data = JSON.parse(event.data);
+  if (data.step !== undefined) {
+    renderSteps(data.step);
+  }
+  infoEl.innerText = "";
+
+  switch (data.status) {
+
+    case "match":
+      setStatus("fa-solid fa-circle-check", "Wajah & Iris dikenali", "green");
+      infoEl.innerText = `Nama: ${data.name} | Score: ${data.final_score.toFixed(2)}`;
+      lockUIUntil = now + 3000;
+      renderSteps(0);
+      break;
+
+    case "not_match":
+      setStatus("fa-solid fa-circle-xmark", "Tidak dikenali", "red");
+      infoEl.innerText = `Score: ${data.final_score.toFixed(2)}`;
+      lockUIUntil = now + 2000;
+      renderSteps(0);
+      break;
+
+    case "locked":
+      setStatus("fa-solid fa-lock", "Cooldown, tunggu sebentar", "blue");
+      lockUIUntil = now + 3000;
+      isLocked = true;
+      break;
+
+    case "waiting_blink":
+      setStatus("fa-solid fa-eye", "Kedipkan mata", "orange");
+      isLocked = false;
+      break;
+
+    case "look_left":
+      setStatus("fa-solid fa-arrow-left", "Lihat ke kiri", "orange");
+      break;
+
+    case "look_right":
+      setStatus("fa-solid fa-arrow-right", "Lihat ke kanan", "orange");
+      break;
+
+    case "processing":
+      setStatus("fa-solid fa-spinner fa-spin", "Memproses wajah & iris...", "gray");
+      break;
+
+    case "cooldown":
+      setStatus("fa-solid fa-hourglass-half", "Tunggu sebentar", "gray");
+      break;
+
+    case "hold_still":
+      setStatus("fa-solid fa-user", "Jangan bergerak", "orange");
+      break;
+
+    case "no_face":
+      setStatus("fa-solid fa-user-slash", "Wajah & Iris tidak terdeteksi", "gray");
+      break;
+
+    case "invalid_frame":
+      setStatus("fa-solid fa-triangle-exclamation", "Frame tidak valid", "gray");
+      break;
+
+    case "face_error":
+      setStatus("fa-solid fa-bug", "Error saat scan wajah & iris", "red");
+      break;
+
+    default:
+      setStatus("fa-solid fa-spinner fa-spin", "Loading...", "gray");
+  }
+};
+
+function renderSteps(step) {
+  const steps = [
+    { label: "Kedip", done: step > 0, icon: "fa-eye" },
+    { label: "Kiri", done: step > 1, icon: "fa-arrow-left" },
+    { label: "Kanan", done: step > 2, icon: "fa-arrow-right" }
+  ];
+
+  const html = steps.map(s => {
+    return s.done
+      ? `<span class="green"><i class="fa-solid fa-check"></i> ${s.label}</span>`
+      : `<span class="gray"><i class="fa-solid ${s.icon}"></i> ${s.label}</span>`;
+  }).join(" <span class='gray'>→</span> ");
+
+  document.getElementById("steps").innerHTML = html;
+}
+
+function sendFrame() {
+  if (
+    ws.readyState !== WebSocket.OPEN ||
+    video.videoWidth === 0 ||
+    isLocked
+  ) return;
+
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+
+  const WIDTH = 640;
+  const HEIGHT = 480;
+
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+
+  ctx.drawImage(video, 0, 0, WIDTH, HEIGHT);
+
+  const base64 = canvas.toDataURL("image/jpeg", 0.6);
+  ws.send(base64);
+}
+
+setInterval(sendFrame, 80);
+</script>
+
+</body>
+</html>
