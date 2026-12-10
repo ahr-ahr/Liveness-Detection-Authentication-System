@@ -85,22 +85,3 @@ http://localhost:5000
 
 Ahmad Haikal Rizal
 GitHub: [https://github.com/ahr-ahr](https://github.com/ahr-ahr)
-
-````
-
----
-
-## requirements.txt
-
-```txt
-fastapi
-uvicorn[standard]
-deepface
-opencv-python
-numpy
-tf-keras
-python-multipart
-mediapipe
-````
-
----
