@@ -1,5 +1,8 @@
 from fastapi import FastAPI, UploadFile, File, WebSocket
 from starlette.websockets import WebSocketDisconnect
+import os
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 from deepface import DeepFace
 import numpy as np
 import json
@@ -84,51 +87,18 @@ def eye_aspect_ratio(landmarks, eye_indices, w, h):
     return (v1 + v2) / (2.0 * h1)
 
 def get_head_pose(landmarks, w, h):
-    # 2D points dari MediaPipe
-    image_points = np.array([
-        (landmarks[1].x * w, landmarks[1].y * h),     # nose tip
-        (landmarks[152].x * w, landmarks[152].y * h), # chin
-        (landmarks[33].x * w, landmarks[33].y * h),   # left eye
-        (landmarks[263].x * w, landmarks[263].y * h), # right eye
-        (landmarks[61].x * w, landmarks[61].y * h),   # left mouth
-        (landmarks[291].x * w, landmarks[291].y * h)  # right mouth
-    ], dtype="double")
+    nose_x = landmarks[1].x
+    left_eye_x = landmarks[33].x
+    right_eye_x = landmarks[263].x
 
-    # model wajah 3D (template kasar)
-    model_points = np.array([
-        (0.0, 0.0, 0.0),        
-        (0.0, -63.6, -12.5),    
-        (-43.3, 32.7, -26.0),   
-        (43.3, 32.7, -26.0),    
-        (-28.9, -28.9, -24.1),  
-        (28.9, -28.9, -24.1)    
-    ])
+    eye_mid_x = (left_eye_x + right_eye_x) / 2.0
+    eye_dist = abs(right_eye_x - left_eye_x)
 
-    # camera matrix
-    focal_length = w
-    center = (w / 2, h / 2)
+    if eye_dist == 0:
+        return 0.0
 
-    camera_matrix = np.array([
-        [focal_length, 0, center[0]],
-        [0, focal_length, center[1]],
-        [0, 0, 1]
-    ], dtype="double")
-
-    dist_coeffs = np.zeros((4, 1))  # no distortion
-
-    success, rotation_vector, translation_vector = cv2.solvePnP(
-        model_points,
-        image_points,
-        camera_matrix,
-        dist_coeffs,
-        flags=cv2.SOLVEPNP_ITERATIVE
-    )
-
-    rmat, _ = cv2.Rodrigues(rotation_vector)
-    angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
-
-    pitch, yaw, roll = angles  # ini derajat
-
+    # Lurus ≈ 0 | Kiri < -20 | Kanan > 20
+    yaw = ((nose_x - eye_mid_x) / eye_dist) * 100
     return yaw
     
 def extract_iris_signature(frame, landmarks, iris_indices, w, h):
@@ -171,49 +141,60 @@ def extract_iris_signature(frame, landmarks, iris_indices, w, h):
         "texture": texture
     }
 
-#= REGISTER=
+#=REGISTER=
 
 @app.post("/register")
 async def register(name: str, file: UploadFile = File(...)):
-    file_path = f"{FACES_DIR}/{name}.jpg"
+    t_start = time.time()
+    print(f"\n[REGISTER] Mulai registrasi untuk: {name}", flush=True)
 
+    file_path = f"{FACES_DIR}/{name}.jpg"
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
+    print(f"[REGISTER] 1/4 Gambar tersimpan ({time.time() - t_start:.2f}s)", flush=True)
 
+    t_iris = time.time()
     frame = cv2.imread(file_path)
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    if frame is None:
+        print("[REGISTER] ERROR: File gambar tidak valid", flush=True)
+        return {"status": "error", "detail": "File gambar tidak bisa dibaca"}
 
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
     result = face_mesh.detect(mp_image)
 
     iris_signature = None
-
     if result.face_landmarks:
         landmarks = result.face_landmarks[0]
         h, w, _ = frame.shape
 
         sig_left = extract_iris_signature(frame, landmarks, LEFT_IRIS, w, h)
         sig_right = extract_iris_signature(frame, landmarks, RIGHT_IRIS, w, h)
-
         sigs = [s for s in [sig_left, sig_right] if s]
 
         if sigs:
-            # average signature
             iris_signature = {
                 "hist_h": np.mean([s["hist_h"] for s in sigs], axis=0).tolist(),
                 "hist_s": np.mean([s["hist_s"] for s in sigs], axis=0).tolist(),
                 "hist_v": np.mean([s["hist_v"] for s in sigs], axis=0).tolist(),
                 "texture": float(np.mean([s["texture"] for s in sigs]))
             }
+    print(f"[REGISTER] 2/4 Ekstraksi iris selesai ({time.time() - t_iris:.2f}s) | iris={'OK' if iris_signature else 'NONE'}", flush=True)
 
-    embedding = await asyncio.to_thread(
-        DeepFace.represent,
-        img_path=file_path,
-        model_name="Facenet512",
-        detector_backend="retinaface"
-    )
-
-    embedding = embedding[0]["embedding"]
+    t_df = time.time()
+    print("[REGISTER] 3/4 Memproses DeepFace (Facenet512)...", flush=True)
+    try:
+        embedding_res = await asyncio.to_thread(
+            DeepFace.represent,
+            img_path=file_path,
+            model_name="Facenet512",
+            detector_backend="retinaface"
+        )
+        embedding = [float(x) for x in embedding_res[0]["embedding"]]
+    except Exception as e:
+        print(f"[REGISTER] ERROR DeepFace: {e}", flush=True)
+        return {"status": "error", "detail": str(e)}
+    print(f"[REGISTER] 3/4 DeepFace selesai ({time.time() - t_df:.2f}s)", flush=True)
 
     async with db_lock:
         db = load_db()
@@ -224,10 +205,14 @@ async def register(name: str, file: UploadFile = File(...)):
         })
         save_db(db)
 
+    total_time = round(time.time() - t_start, 2)
+    print(f"[REGISTER] 4/4 Tersimpan ke {DB_FILE} | Total waktu: {total_time}s\n", flush=True)
+
     return {
         "status": "registered",
         "name": name,
-        "iris_signature": iris_signature
+        "iris_detected": iris_signature is not None,
+        "process_time_sec": total_time
     }
 
 def compare_iris(sig1, sig2):

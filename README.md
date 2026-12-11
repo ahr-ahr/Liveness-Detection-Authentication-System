@@ -34,7 +34,7 @@ A real-time biometric authentication system using face recognition, iris signatu
 ├── requirements.txt
 └── index.html
 
-````
+```
 
 ## Installation
 
@@ -43,7 +43,7 @@ git clone https://github.com/ahr-ahr/Liveness-Detection-Authentication-System.gi
 cd Liveness-Detection-Authentication-System
 
 pip install -r requirement.txt
-````
+```
 
 ## Run
 
@@ -51,10 +51,48 @@ pip install -r requirement.txt
 uvicorn main:app --reload --port 5000
 ```
 
-Open:
+_(If `uvicorn` is not recognized on Windows, run `python -m uvicorn main:app --reload --port 5000`.)_
+
+### 1. Register a Face
+
+Before running live verification, register at least one user face into `database.json`.
+
+**Option A — Via Swagger UI (Recommended):**
+
+1. Open `http://localhost:5000/docs` in your browser.
+2. Expand **`POST /register`** and click **Try it out**.
+3. Enter a `name` and upload a clear frontal face image in `file`.
+4. Click **Execute**.
+
+**Option B — Via cURL (CLI):**
+
+```bash
+curl -X POST "http://localhost:5000/register?name=Haikal" \
+  -F "file=@path/to/photo.jpg"
 
 ```
-http://localhost:5000
+
+### 2. Run Live Authentication
+
+Open `index.html` via a local web server (e.g., VS Code Live Server or XAMPP at `http://localhost/Liveness-Detection-Authentication-System/`), allow camera access, and follow the on-screen liveness prompts.
+
+## Example `database.json`
+
+`database.json` is automatically generated after the first successful `/register` request. Each entry stores a 512-dimensional FaceNet embedding and an averaged HSV + edge-texture iris signature:
+
+```json
+[
+  {
+    "name": "Haikal",
+    "embedding": [0.0124, -0.0481, 0.0892, "... (512 float values)"],
+    "iris_signature": {
+      "hist_h": [0.12, 0.08, 0.05, "... (16 bins)"],
+      "hist_s": [0.04, 0.19, 0.11, "... (16 bins)"],
+      "hist_v": [0.02, 0.15, 0.21, "... (16 bins)"],
+      "texture": 42.75
+    }
+  }
+]
 ```
 
 ## How It Works
@@ -67,19 +105,19 @@ http://localhost:5000
 
 ## Requirements
 
-* deepface
-* opencv-python
-* fastapi
-* uvicorn[standard]
-* numpy
-* tf-keras
-* python-multipart
-* mediapipe
+- deepface
+- opencv-python
+- fastapi
+- uvicorn[standard]
+- numpy
+- tf-keras
+- python-multipart
+- mediapipe
 
 ## Notes
 
-* This project is built for learning and experimentation purposes.
-* Performance may vary depending on lighting conditions and camera quality.
+- This project is built for learning and experimentation purposes.
+- Performance may vary depending on lighting conditions and camera quality.
 
 ## Author
 
