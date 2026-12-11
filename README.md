@@ -39,8 +39,8 @@ A real-time biometric authentication system using face recognition, iris signatu
 ## Installation
 
 ```bash
-git clone [https://github.com/ahr-ahr/liveness-detection-auth-system.git](https://github.com/ahr-ahr/Liveness-Detection-Authentication-System.git)
-cd liveness-detection-auth-system
+git clone https://github.com/ahr-ahr/Liveness-Detection-Authentication-System.git
+cd Liveness-Detection-Authentication-System
 
 pip install -r requirements.txt
 ````
